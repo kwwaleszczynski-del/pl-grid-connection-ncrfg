@@ -6,14 +6,17 @@ import argparse
 import json
 from pathlib import Path
 
-from .powerflow import verify_two_bus_analytical
 from .pipeline import run_full_pipeline
+from .powerflow import verify_two_bus_analytical
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="grid-ncrfg",
-        description="Polish MV/110 kV grid connection study, NC RfG Q(U)/cos-phi(P) reactive control, and non-firm hosting capacity.",
+        description=(
+            "Polish MV/110 kV grid connection study: hosting capacity with cos-phi(P) and Q(U) reactive control, "
+            "export caps and N-1 transformer loading."
+        ),
     )
     sub = parser.add_subparsers(dest="cmd")
 

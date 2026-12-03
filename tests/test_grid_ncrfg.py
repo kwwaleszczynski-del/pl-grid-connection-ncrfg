@@ -8,20 +8,20 @@ from __future__ import annotations
 
 import csv
 import json
+
 import numpy as np
 import pytest
 
-from grid_ncrfg.network import (
-    BASE_KV_MV,
-    LINE_TYPES,
-    acsr_ampacity_a,
-    build_polish_gpz_network,
-    build_Ybus,
-)
-from grid_ncrfg.powerflow import (
-    solve_ac_powerflow,
-    solve_two_bus_analytical,
-    verify_two_bus_analytical,
+from grid_ncrfg.cli import main as cli_main
+from grid_ncrfg.hosting import (
+    compute_annual_reactive_loss_comparison,
+    compute_curtailment_tradeoff,
+    compute_hosting_capacity_table,
+    compute_hosting_sensitivity,
+    compute_n1_transformer_study,
+    dispatch_export_limited_bess,
+    simulate_sunny_week_trace,
+    solve_gpz_busbar_injection,
 )
 from grid_ncrfg.ncrfg import (
     QU_Q_MAX_RATIO,
@@ -31,18 +31,21 @@ from grid_ncrfg.ncrfg import (
     qu_droop_q_and_slope,
     solve_feeder_with_ncrfg,
 )
-from grid_ncrfg.profiles import PV_DC_AC_RATIO, PV_YEAR, WIND_FLH, generate_annual_polish_profiles, pv_dc_year
-from grid_ncrfg.hosting import (
-    compute_annual_reactive_loss_comparison,
-    compute_curtailment_tradeoff,
-    compute_hosting_capacity_table,
-    compute_n1_transformer_study,
-    dispatch_export_limited_bess,
-    simulate_sunny_week_trace,
-    solve_gpz_busbar_injection,
+from grid_ncrfg.network import (
+    BASE_KV_MV,
+    LINE_TYPES,
+    acsr_ampacity_a,
+    build_polish_gpz_network,
+    build_Ybus,
 )
-from grid_ncrfg.cli import main as cli_main
 from grid_ncrfg.pipeline import REPO_ROOT
+from grid_ncrfg.powerflow import (
+    solve_ac_powerflow,
+    solve_two_bus_analytical,
+    verify_two_bus_analytical,
+)
+from grid_ncrfg.profiles import PV_DC_AC_RATIO, PV_YEAR, WIND_FLH, generate_annual_polish_profiles, pv_dc_year
+from grid_ncrfg.readme import render_readme
 
 
 @pytest.fixture(scope="module")
@@ -61,7 +64,8 @@ def profiles():
 
 
 def _hc(hc_table, feeder, regime):
-    return float(hc_table[(hc_table["feeder"] == feeder) & (hc_table["regime"] == regime)]["hosting_capacity_mw"].iloc[0])
+    row = hc_table[(hc_table["feeder"] == feeder) & (hc_table["regime"] == regime)]
+    return float(row["hosting_capacity_mw"].iloc[0])
 
 
 # --- Solver -------------------------------------------------------------------------------------------------
@@ -261,7 +265,10 @@ def test_inductive_q_reduces_feeder_pcc_voltage(hc_table, net_n1):
     """Above the unity-power-factor hosting capacity of F1, both reactive modes must pull the PCC voltage down."""
     pcc = net_n1.feeders["F1"].pcc_bus_id
     p = 1.2 * _hc(hc_table, "F1", "uncontrolled")
-    v = {rc: solve_feeder_with_ncrfg(net_n1, "F1", p, rc).v_mag_pu[pcc] for rc in ["uncontrolled", "cos_phi_p", "qu_droop"]}
+    v = {
+        rc: solve_feeder_with_ncrfg(net_n1, "F1", p, rc).v_mag_pu[pcc]
+        for rc in ["uncontrolled", "cos_phi_p", "qu_droop"]
+    }
     assert v["uncontrolled"] > 1.050
     assert v["cos_phi_p"] < v["uncontrolled"]
     assert v["qu_droop"] < v["uncontrolled"]
@@ -331,7 +338,8 @@ def test_bess_dispatch_invariants():
     assert np.all(d["soc_mwh"] >= -1e-12) and np.all(d["soc_mwh"] <= e_b + 1e-12)
     assert np.all(d["charge_mw"] <= p_b + 1e-12) and np.all(d["discharge_mw"] <= p_b + 1e-12)
     assert np.all((d["charge_mw"] == 0.0) | (d["discharge_mw"] == 0.0))
-    balance = np.sum(p_avail) - np.sum(d["export_mw"]) - np.sum(d["spilled_mw"]) - d["conversion_loss_mwh"] - d["soc_mwh"][-1]
+    balance = (np.sum(p_avail) - np.sum(d["export_mw"]) - np.sum(d["spilled_mw"])
+               - d["conversion_loss_mwh"] - d["soc_mwh"][-1])
     assert abs(balance) < 1e-9
     assert d["conversion_loss_mwh"] >= 0.0
     d0 = dispatch_export_limited_bess(p_avail, limit, 0.0, 0.0)
@@ -421,19 +429,82 @@ def test_generated_outputs_agree_with_each_other():
 
     with open(REPO_ROOT / "results" / "hosting_capacity.csv", encoding="utf-8") as fh:
         hc_rows = list(csv.DictReader(fh))
-    assert [float(r["hosting_capacity_mw"]) for r in hc_rows] == [r["hosting_capacity_mw"] for r in summary["hosting_table"]]
+    hc_json = [r["hosting_capacity_mw"] for r in summary["hosting_table"]]
+    assert [float(r["hosting_capacity_mw"]) for r in hc_rows] == hc_json
     with open(REPO_ROOT / "results" / "curtailment_tradeoff.csv", encoding="utf-8") as fh:
         curt_rows = list(csv.DictReader(fh))
-    assert [float(r["curtailed_energy_pct"]) for r in curt_rows] == [r["curtailed_energy_pct"] for r in summary["curtailment"]]
+    curt_json = [r["curtailed_energy_pct"] for r in summary["curtailment"]]
+    assert [float(r["curtailed_energy_pct"]) for r in curt_rows] == curt_json
 
+    with open(REPO_ROOT / "results" / "hosting_sensitivity.csv", encoding="utf-8") as fh:
+        sens_rows = list(csv.DictReader(fh))
+    assert [float(r["qu_droop_mw"]) for r in sens_rows] == [r["qu_droop_mw"] for r in summary["hosting_sensitivity"]]
+
+    # The README is the template filled from summary.json: no number in it is typed by hand
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    for r in summary["hosting_table"]:
-        assert f"{r['hosting_capacity_mw']:.2f} MW" in readme
-    hl = summary["headline"]
-    assert f"{hl['curt_hl_pct']:.2f} %" in readme
-    assert f"{hl['q_reduction_pct']:.1f} %" in readme
-    assert f"{ver['p_loss_exact_mw']:.10f}" in readme
+    assert readme == render_readme(summary)
+    assert "<<" not in readme
 
-    for img_name in ["hosting_capacity.png", "voltage_qu_profile.png", "curtailment_tradeoff.png", "n1_transformer_loading.png"]:
+
+def test_readme_statements_hold_in_results():
+    """Qualitative statements of the README template must be true for the generated results."""
+    summary = json.loads((REPO_ROOT / "results" / "summary.json").read_text(encoding="utf-8"))
+    sens = {r["case"]: r for r in summary["hosting_sensitivity"]}
+    rq = summary["reactive_loss_comparison"]["at_qu_hc"]
+    ru = summary["reactive_loss_comparison"]["at_unity_hc"]
+    n1 = summary["n1_study"]
+    hl = summary["headline"]
+    # "close by construction": Q(U) is saturated at the voltage limit at its hosting capacity
+    assert sens["baseline"]["qu_q_share_at_hc"] >= 0.99
+    # "control is needed" at the Q(U) hosting capacity, "neither mode is needed" at the unity one
+    assert rq["hours_over_limit_uncontrolled"] > 0
+    assert ru["hours_over_limit_uncontrolled"] == 0
+    assert rq["p_inst_mw"] > ru["p_inst_mw"]
+    # "no scenario overloads the remaining transformer in any hour" and the load property behind it
+    assert all(n1[f"hours_over_limit_{k}"] == 0 for k in ["firm_pv", "capped_pv", "pooling_bess"])
+    assert hl["min_load_at_pv_limit_mw"] > hl["min_load_total_mw"]
+    # "the relative gain of Q(U) stays similar because its saturation still coincides with the limit"
+    assert sens["busbar_102"]["qu_q_share_at_hc"] >= 0.99 and sens["busbar_103"]["qu_q_share_at_hc"] >= 0.99
+
+
+@pytest.fixture(scope="module")
+def sensitivity():
+    return {r["case"]: r for r in compute_hosting_sensitivity("F1").to_dict(orient="records")}
+
+
+def test_sensitivity_baseline_matches_hosting_table(sensitivity, hc_table):
+    """The baseline case is the main study: same hosting capacities as the hosting-capacity table."""
+    for rc in ["uncontrolled", "cos_phi_p", "qu_droop"]:
+        assert sensitivity["baseline"][f"{rc}_mw"] == _hc(hc_table, "F1", rc)
+
+
+def test_sensitivity_qu_curve(sensitivity):
+    """Q(U) settings move only the Q(U) result; a deadband up to the limit makes Q(U) equal unity power factor."""
+    base = sensitivity["baseline"]
+    for case in ["qu_sat_108", "qu_db_095_105", "qu_qmax_048"]:
+        assert sensitivity[case]["uncontrolled_mw"] == base["uncontrolled_mw"]
+        assert sensitivity[case]["cos_phi_p_mw"] == base["cos_phi_p_mw"]
+    assert sensitivity["qu_db_095_105"]["qu_droop_mw"] == pytest.approx(base["uncontrolled_mw"], abs=0.011)
+    assert sensitivity["qu_db_095_105"]["qu_q_share_at_hc"] == pytest.approx(0.0, abs=1e-6)
+    assert sensitivity["qu_sat_108"]["qu_droop_mw"] < base["qu_droop_mw"]
+    # with saturation at 1.08 pu the plant reaches (1.05 - 1.02) / (1.08 - 1.02) of Qmax at the 1.05 pu limit
+    assert sensitivity["qu_sat_108"]["qu_q_share_at_hc"] == pytest.approx(0.5, abs=0.01)
+    assert sensitivity["qu_qmax_048"]["qu_droop_mw"] > base["qu_droop_mw"]
+
+
+def test_sensitivity_voltage_headroom_and_resistance(sensitivity):
+    """Less voltage headroom (lower limit, higher busbar set point) or warmer conductors lower every capacity."""
+    for rc in ["uncontrolled", "cos_phi_p", "qu_droop"]:
+        k = f"{rc}_mw"
+        assert sensitivity["baseline"][k] > sensitivity["vmax_104"][k] > sensitivity["vmax_103"][k]
+        assert sensitivity["baseline"][k] > sensitivity["busbar_102"][k] > sensitivity["busbar_103"][k]
+        assert sensitivity["r_50c"][k] < sensitivity["baseline"][k]
+    # Q(U) reaches (U_limit - 1.02) / 0.03 of Qmax when the limit is below its saturation voltage
+    assert sensitivity["vmax_103"]["qu_q_share_at_hc"] == pytest.approx(1.0 / 3.0, abs=0.01)
+    assert sensitivity["vmax_104"]["qu_q_share_at_hc"] == pytest.approx(2.0 / 3.0, abs=0.01)
+
+    images = ["hosting_capacity.png", "voltage_qu_profile.png",
+              "curtailment_tradeoff.png", "n1_transformer_loading.png"]
+    for img_name in images:
         p = REPO_ROOT / "docs" / "img" / img_name
         assert p.exists() and p.stat().st_size > 10_000

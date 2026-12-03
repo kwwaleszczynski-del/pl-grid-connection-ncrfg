@@ -9,14 +9,15 @@ Conductor data sources (catalogue values, to be verified against the supplier of
   - NA2XS(F)2Y 12/20 kV single-core Al XLPE cables (three cores in trefoil): DC resistance at 20 C, capacitance,
     trefoil inductance and continuous current rating in ground (trefoil, 0.7 m depth, soil 1.0 K m/W, screens
     bonded at both ends) from the NKT data sheet "NA2XS(F)2Y (XUHAKXS) 12/20 kV" (catalogue pp. 207-211).
-Resistances are kept at 20 C (no temperature correction), which slightly understates voltage rise and losses.
+Resistances are the 20 C catalogue values unless build_polish_gpz_network(conductor_temp_c=...) corrects them
+(aluminium, ALPHA_AL_PER_K); a warmer conductor raises voltage rise and losses (see the sensitivity study).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-import numpy as np
 
+import numpy as np
 
 BASE_MVA: float = 10.0
 BASE_KV_MV: float = 15.0
@@ -29,6 +30,7 @@ F_HZ: float = 50.0
 MU0_OVER_2PI: float = 2.0e-7            # H/m
 EPS0: float = 8.854187817e-12           # F/m
 OVERHEAD_PHASE_SPACING_M: float = 1.0   # assumed geometric mean phase spacing of a 15 kV overhead line
+ALPHA_AL_PER_K: float = 0.00403          # temperature coefficient of resistance of aluminium at 20 C
 
 
 @dataclass(frozen=True)
@@ -231,9 +233,10 @@ def _make_line_branch(
     to_bus: int,
     line_type_key: str,
     length_km: float,
+    r_factor: float = 1.0,
 ) -> BranchSpec:
     lt = LINE_TYPES[line_type_key]
-    r_ohm = lt.r_ohm_per_km * length_km
+    r_ohm = lt.r_ohm_per_km * length_km * r_factor
     x_ohm = lt.x_ohm_per_km * length_km
     b_s = (lt.b_us_per_km * 1e-6) * length_km
     r_pu = r_ohm / Z_BASE_MV_OHM
@@ -261,6 +264,8 @@ def _make_line_branch(
 def build_polish_gpz_network(
     n_transformers: int = 2,
     oltc_tap_step: int = 0,
+    v_busbar_pu: float = 1.000,
+    conductor_temp_c: float = 20.0,
 ) -> NetworkModel:
     """Construct the Polish 110/15 kV GPZ substation and four 15 kV feeders (F1..F4).
 
@@ -271,8 +276,12 @@ def build_polish_gpz_network(
       - Buses 7..11: Feeder F2 (Mixed cable NA2XS(F)2Y 1x150/25 + overhead AFL-6 70, 9.6 km)
       - Buses 12..16: Feeder F3 (Suburban underground cable NA2XS(F)2Y 1x240/25, 6.4 km)
       - Buses 17..19: Feeder F4 (Industrial/municipal background load feeder, 5.1 km)
+
+    v_busbar_pu is the OLTC set point of the 15 kV busbar; conductor_temp_c scales all 15 kV line resistances
+    from their 20 C catalogue values (ampacities are unchanged).
     """
-    sub = SubstationSpec()
+    sub = SubstationSpec(v_target_mv_pu=v_busbar_pu)
+    r_factor = 1.0 + ALPHA_AL_PER_K * (conductor_temp_c - 20.0)
     tap_ratio = 1.0 + float(np.clip(oltc_tap_step, -sub.oltc_steps, sub.oltc_steps)) * (sub.oltc_step_pct / 100.0)
     z_tr = sub.transformer_z_pu(n_in_service=n_transformers)
     s_tr_max = sub.s_n0_mva if n_transformers >= 2 else sub.s_n1_mva
@@ -354,7 +363,7 @@ def build_polish_gpz_network(
         )
         brid = len(branches)
         branches.append(
-            _make_line_branch(brid, f"F1_L{i+1}", "F1", prev_bus, bid, ltype, seg_km)
+            _make_line_branch(brid, f"F1_L{i+1}", "F1", prev_bus, bid, ltype, seg_km, r_factor)
         )
         f1_bus_ids.append(bid)
         f1_branch_ids.append(brid)
@@ -392,7 +401,7 @@ def build_polish_gpz_network(
         )
         brid = len(branches)
         branches.append(
-            _make_line_branch(brid, f"F2_L{i+1}", "F2", prev_bus, bid, ltype, seg_km)
+            _make_line_branch(brid, f"F2_L{i+1}", "F2", prev_bus, bid, ltype, seg_km, r_factor)
         )
         f2_bus_ids.append(bid)
         f2_branch_ids.append(brid)
@@ -430,7 +439,7 @@ def build_polish_gpz_network(
         )
         brid = len(branches)
         branches.append(
-            _make_line_branch(brid, f"F3_L{i+1}", "F3", prev_bus, bid, ltype, seg_km)
+            _make_line_branch(brid, f"F3_L{i+1}", "F3", prev_bus, bid, ltype, seg_km, r_factor)
         )
         f3_bus_ids.append(bid)
         f3_branch_ids.append(brid)
@@ -465,7 +474,7 @@ def build_polish_gpz_network(
         )
         brid = len(branches)
         branches.append(
-            _make_line_branch(brid, f"F4_L{i+1}", "F4", prev_bus, bid, ltype, seg_km)
+            _make_line_branch(brid, f"F4_L{i+1}", "F4", prev_bus, bid, ltype, seg_km, r_factor)
         )
         f4_bus_ids.append(bid)
         f4_branch_ids.append(brid)

@@ -59,12 +59,13 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <main>
 <h1>Grid connection studies and non-firm capacity on Polish MV/110 kV feeders</h1>
 <p>Steady-state and N-1 study of a synthetic Polish 110/15 kV substation (GPZ, two 25 MVA OLTC transformers) and
-radial 15 kV feeders built from catalogue AFL-6 and NA2XS(F)2Y data: how feeder impedance, NC RfG cos-phi(P) and
-Q(U) reactive control, active power export caps and a co-located battery change connectable capacity and annual
-energy. Every number on this page is read from the pipeline output. Code and method:
+radial 15 kV feeders built from catalogue AFL-6 and NA2XS(F)2Y data: how feeder impedance, cos-phi(P) and Q(U)
+reactive control (EN 50549-2 characteristics), active power export caps and a co-located battery change connectable
+capacity and annual energy. Every number on this page is read from the pipeline output. Code and method:
 <a href="https://github.com/kwwaleszczynski-del/pl-grid-connection-ncrfg">github.com/kwwaleszczynski-del/pl-grid-connection-ncrfg</a>.</p>
 
 <div class="tiles" id="kpi-tiles"></div>
+<p class="note" id="txt-tiles"></p>
 
 <h2>1. Feeder connection simulator</h2>
 <p>Select a 15 kV feeder, a reactive control regime and a candidate PV capacity. The left chart is the Newton-Raphson
@@ -102,6 +103,8 @@ ampacity, at minimum load and full plant output. The GPZ row is new generation a
 25 MVA transformer out and existing busbar PV at full output; there the binding limit is the transformer rating.</p>
 <div class="card"><div id="plot-hc" class="plot"></div></div>
 <div class="card scroll" style="margin-top: 12px;"><table id="tbl-hc"></table></div>
+<p id="txt-sens" style="margin-top: 14px;"></p>
+<div class="card scroll"><table id="tbl-sens"></table></div>
 
 <h2>3. Export cap energy trade-off and GPZ N-1 loading over a year</h2>
 <p id="txt-curt"></p>
@@ -115,10 +118,11 @@ ampacity, at minimum load and full plant output. The GPZ row is new generation a
 solution and nodal power conservation.</p>
 <div class="card scroll"><table id="tbl-ver"></table></div>
 
-<p class="note" style="margin-top: 28px;">Synthetic network, load and wind; PV from PVGIS. Not a real substation or a DSO assessment.
-Control modes follow NC RfG (Commission Regulation (EU) 2016/631) and EN 50549-2 families; the parameter values and
-the 1.05 pu limit are study assumptions to be verified against the current Polish requirements of general
-application and the DSO IRiESD. Code: MIT licence.</p>
+<p class="note" style="margin-top: 28px;">Synthetic network, load and wind (wind generated independently of PV);
+PV from PVGIS; hourly resolution. Not a real substation or a DSO assessment. cos-phi(P) and Q(U) are EN 50549-2
+characteristics; NC RfG (Commission Regulation (EU) 2016/631) sets which control modes type B and C plants must
+offer. The control parameters, the 1.05 pu limit and the 1.00 pu busbar set point are study assumptions to be
+verified against the current Polish requirements of general application and the DSO IRiESD. Code: MIT licence.</p>
 </main>
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
 <script src="data.js"></script>
@@ -155,7 +159,7 @@ function renderHeadlineTiles() {
     [`${fmt(H.f1_uncontrolled_mw, 2)} -> ${fmt(H.f1_qu_mw, 2)} MW`,
      `Feeder F1 (14.2 km overhead) hosting capacity, cos phi = 1 vs Q(U) (${H.f1_qu_gain_pct >= 0 ? "+" : ""}${fmt(H.f1_qu_gain_pct, 0)} %)`],
     [`-${fmt(H.q_reduction_pct, 0)} %`,
-     `Annual reactive energy absorbed on F1, Q(U) vs cos phi(P), ${fmt(H.reactive_study_p_mw, 2)} MW plant`],
+     `Annual reactive energy absorbed on F1, Q(U) vs cos phi(P), ${fmt(H.reactive_study_p_mw, 2)} MW plant (where control is needed)`],
     [`${fmt(H.curt_hl_pct, 2)} % of MWh`,
      `Annual PV energy curtailed by a ${H.highlight_cap_pct} % export cap (+${fmt(H.energy_gain_hl_pct, 1)} % MWh through the same export limit)`],
     [`${fmt(H.gpz_n1_uncontrolled_mw, 2)} MW`,
@@ -164,6 +168,12 @@ function renderHeadlineTiles() {
   document.getElementById("kpi-tiles").innerHTML = items.map(x =>
     `<div class="card tile"><div class="v">${x[0]}</div><div class="l">${x[1]}</div></div>`
   ).join("");
+  const base = D.hosting_sensitivity.find(r => r.case === "baseline");
+  const sat = D.hosting_sensitivity.find(r => r.case === "qu_sat_108");
+  document.getElementById("txt-tiles").textContent =
+    `The F1 gains use assumed control settings. Q(U) saturates at 1.05 pu, the voltage limit, so at its hosting ` +
+    `capacity it absorbs the same 0.33 Pn as cos phi(P) at rated output; with saturation at 1.08 pu the Q(U) gain ` +
+    `is ${fmt(sat.qu_droop_gain_pct, 1)} % instead of ${fmt(base.qu_droop_gain_pct, 1)} % (sensitivity in section 2).`;
 }
 
 function initControls() {
@@ -268,6 +278,14 @@ function renderStaticChartsAndTables() {
     D.hosting_table.map(r => `<tr><td>${r.feeder}</td><td>${REG[r.regime]}</td><td class='n'>${fmt(r.hosting_capacity_mw, 2)}</td><td class='n'>${fmt(r.v_pcc_pu, 4)}</td><td class='n'>${fmt(r.max_branch_loading_pct, 1)}</td><td class='n'>${fmt(r.q_net_mvar, 2)}</td><td class='n'>${fmt(r.feeder_loss_kw, 1)}</td><td>${r.binding_constraint}</td></tr>`).join("") +
     "</tbody>";
 
+  document.getElementById("txt-sens").textContent =
+    "Feeder F1 hosting capacity when one assumption changes (N-1 network, minimum load). Last column: reactive " +
+    "power of the Q(U) plant at its PCC bus at its hosting capacity, as a share of Qmax.";
+  document.getElementById("tbl-sens").innerHTML =
+    "<thead><tr><th>Assumption</th><th>Case</th><th class='n'>cos phi = 1 [MW]</th><th class='n'>cos phi(P) [MW]</th><th class='n'>Q(U) [MW]</th><th class='n'>Q(U) share of Qmax</th></tr></thead><tbody>" +
+    D.hosting_sensitivity.map(r => `<tr><td>${r.group}</td><td>${r.description}</td><td class='n'>${fmt(r.uncontrolled_mw, 2)}</td><td class='n'>${fmt(r.cos_phi_p_mw, 2)} (${r.cos_phi_p_gain_pct >= 0 ? "+" : ""}${fmt(r.cos_phi_p_gain_pct, 1)} %)</td><td class='n'>${fmt(r.qu_droop_mw, 2)} (${r.qu_droop_gain_pct >= 0 ? "+" : ""}${fmt(r.qu_droop_gain_pct, 1)} %)</td><td class='n'>${fmt(r.qu_q_share_at_hc, 2)}</td></tr>`).join("") +
+    "</tbody>";
+
   const N1 = D.n1_study;
   document.getElementById("txt-curt").textContent =
     `A ${H.highlight_cap_pct} % export cap lets ${fmt(1 / (H.highlight_cap_pct / 100), 2)} MW of PV share 1 MW of export limit (arithmetic); ` +
@@ -276,7 +294,10 @@ function renderStaticChartsAndTables() {
     `${fmt(H.energy_gain_hl_pct, 1)} % more MWh through the same limit than a firm plant. ` +
     `Right: hourly N-1 power flow of the GPZ for the firm, capped and pooled (PV + wind + battery) busbar scenarios; ` +
     `highest transformer loading ${fmt(N1.max_s_firm_pv_mva, 2)} / ${fmt(N1.max_s_capped_pv_mva, 2)} / ${fmt(N1.max_s_pooling_bess_mva, 2)} MVA ` +
-    `against ${fmt(N1.s_limit_mva, 0)} MVA.`;
+    `against ${fmt(N1.s_limit_mva, 0)} MVA. Hourly means understate curtailment against 15-minute data. The absence ` +
+    `of overloads follows from the synthetic load (at least ${fmt(H.min_load_at_pv_limit_mw, 2)} MW when PV is at its ` +
+    `inverter limit, against a ${fmt(H.min_load_total_mw, 2)} MW design minimum), and the small pooling losses from ` +
+    `synthetic wind generated independently of PV.`;
 
   const C = D.curtailment;
   Plotly.react("plot-curt", [

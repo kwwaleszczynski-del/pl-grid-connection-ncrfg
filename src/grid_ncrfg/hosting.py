@@ -5,17 +5,18 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .network import NetworkModel, build_polish_gpz_network
 from .ncrfg import (
     CONTROL_REGIMES,
+    DEFAULT_QU,
+    QUSettings,
     compute_cos_phi_p_q_mvar,
     make_qu_law,
     qu_q_limit_mvar,
     solve_feeder_with_ncrfg,
 )
+from .network import NetworkModel, build_polish_gpz_network
 from .powerflow import PowerFlowResult, solve_ac_powerflow
 from .profiles import PV_DC_AC_RATIO, generate_annual_polish_profiles, load_pvgis_hourly, pv_dc_year
-
 
 V_MAX_PU: float = 1.050
 GPZ_EXISTING_GEN_MW: float = 8.0   # assumed PV already connected at the GPZ 15 kV busbar (scenario input)
@@ -28,6 +29,7 @@ def find_feeder_hosting_capacity_mw(
     v_max_limit_pu: float = V_MAX_PU,
     loading_limit_pct: float = 100.0,
     p_max_search_mw: float = 40.0,
+    qu: QUSettings = DEFAULT_QU,
 ) -> dict[str, float | str]:
     """Find maximum connectable capacity P_inst [MW] on a feeder by binary search over exact AC power flow."""
     fspec = net.feeders[feeder_code]
@@ -37,7 +39,7 @@ def find_feeder_hosting_capacity_mw(
     lo, hi = 0.0, p_max_search_mw
     for _ in range(18):
         mid = 0.5 * (lo + hi)
-        res = solve_feeder_with_ncrfg(net, feeder_code, mid, regime_code)
+        res = solve_feeder_with_ncrfg(net, feeder_code, mid, regime_code, qu=qu)
         vmax = float(np.max(res.v_mag_pu[bus_ids]))
         imax = float(np.max(res.branch_loading_pct[br_ids]))
         if vmax <= v_max_limit_pu and imax <= loading_limit_pct:
@@ -45,12 +47,12 @@ def find_feeder_hosting_capacity_mw(
         else:
             hi = mid
 
-    res_opt = solve_feeder_with_ncrfg(net, feeder_code, lo, regime_code)
-    res_hi = solve_feeder_with_ncrfg(net, feeder_code, hi, regime_code)
+    res_opt = solve_feeder_with_ncrfg(net, feeder_code, lo, regime_code, qu=qu)
+    res_hi = solve_feeder_with_ncrfg(net, feeder_code, hi, regime_code, qu=qu)
     vmax_opt = float(np.max(res_opt.v_mag_pu[bus_ids]))
     imax_opt = float(np.max(res_opt.branch_loading_pct[br_ids]))
     vmax_hi = float(np.max(res_hi.v_mag_pu[bus_ids]))
-    binding = "PCC voltage (+5.0 %)" if vmax_hi > v_max_limit_pu else "Thermal ampacity (I_dd)"
+    binding = f"PCC voltage ({v_max_limit_pu:.2f} pu)" if vmax_hi > v_max_limit_pu else "Thermal ampacity (I_dd)"
     q_plant = float(np.sum(res_opt.q_inj_mvar[bus_ids])) + sum(net.buses[b].q_load_min_mvar for b in bus_ids)
     p_loss_kw = float(np.sum(res_opt.branch_p_loss_mw[br_ids]) * 1000.0)
 
@@ -115,7 +117,7 @@ def find_gpz_substation_hosting_capacity_mw(
         if res.tr_loading_n1_pct > 100.0:
             return False, "N-1 transformer (25 MVA)"
         if float(np.max(res.v_mag_pu[1:])) > v_max_limit_pu:
-            return False, "Bus voltage (+5.0 %)"
+            return False, f"Bus voltage ({v_max_limit_pu:.2f} pu)"
         if float(np.max(res.branch_loading_pct[1:])) > 100.0:
             return False, "Feeder ampacity"
         return True, ""
@@ -155,6 +157,61 @@ def compute_hosting_capacity_table(net_n1: NetworkModel | None = None) -> pd.Dat
     return pd.DataFrame(rows)
 
 
+SENSITIVITY_CASES: list[dict] = [
+    {"case": "baseline", "group": "Baseline",
+     "description": "busbar 1.00 pu, limit 1.05 pu, R at 20 °C, Q(U) 0.98-1.02 / 0.95-1.05 pu, Qmax 0.33 Pn"},
+    {"case": "qu_sat_108", "group": "Q(U) curve", "description": "Q(U) saturation at 1.08 pu (instead of 1.05 pu)",
+     "qu": {"u_sat_high": 1.08}},
+    {"case": "qu_db_095_105", "group": "Q(U) curve",
+     "description": "Q(U) deadband 0.95-1.05 pu, saturation 0.92 / 1.08 pu",
+     "qu": {"u_sat_low": 0.92, "u_db_low": 0.95, "u_db_high": 1.05, "u_sat_high": 1.08}},
+    {"case": "qu_qmax_048", "group": "Q(U) curve", "description": "Q(U) Qmax 0.48 Pn (cos phi = 0.90 at Pn)",
+     "qu": {"q_max_ratio": 0.484}},
+    {"case": "vmax_104", "group": "Voltage limit", "description": "voltage limit 1.04 pu", "v_max_pu": 1.04},
+    {"case": "vmax_103", "group": "Voltage limit", "description": "voltage limit 1.03 pu", "v_max_pu": 1.03},
+    {"case": "busbar_102", "group": "Busbar set point", "description": "GPZ busbar held at 1.02 pu",
+     "v_busbar_pu": 1.02},
+    {"case": "busbar_103", "group": "Busbar set point", "description": "GPZ busbar held at 1.03 pu",
+     "v_busbar_pu": 1.03},
+    {"case": "r_50c", "group": "Conductor temperature", "description": "line resistance at 50 °C (instead of 20 °C)",
+     "conductor_temp_c": 50.0},
+]
+
+
+def compute_hosting_sensitivity(feeder_code: str = "F1", cases: list[dict] | None = None) -> pd.DataFrame:
+    """Hosting capacity of one feeder (N-1 network) under each regime for variations of the study assumptions.
+
+    Each case changes one of: the Q(U) characteristic, the voltage limit, the OLTC set point of the GPZ busbar,
+    or the conductor temperature. qu_q_share_at_hc is the reactive power of the Q(U) plant at the PCC bus at its
+    hosting capacity as a share of that bus's Qmax (1.0 means the characteristic is saturated at the limit).
+    """
+    rows = []
+    for c in cases or SENSITIVITY_CASES:
+        net = build_polish_gpz_network(
+            n_transformers=1, v_busbar_pu=c.get("v_busbar_pu", 1.0), conductor_temp_c=c.get("conductor_temp_c", 20.0)
+        )
+        qu = QUSettings(**c.get("qu", {}))
+        v_max = c.get("v_max_pu", V_MAX_PU)
+        row = {
+            "case": c["case"], "group": c["group"], "description": c["description"],
+            "v_busbar_pu": net.substation.v_target_mv_pu, "v_max_pu": v_max,
+            "conductor_temp_c": c.get("conductor_temp_c", 20.0),
+            "qu_q_max_ratio": qu.q_max_ratio, "qu_u_db_high": qu.u_db_high, "qu_u_sat_high": qu.u_sat_high,
+        }
+        for rc in CONTROL_REGIMES:
+            row[f"{rc}_mw"] = find_feeder_hosting_capacity_mw(net, feeder_code, rc, v_max_limit_pu=v_max, qu=qu)[
+                "hosting_capacity_mw"
+            ]
+        for rc in ["cos_phi_p", "qu_droop"]:
+            row[f"{rc}_gain_pct"] = round(100.0 * (row[f"{rc}_mw"] / row["uncontrolled_mw"] - 1.0), 1)
+        pcc = net.feeders[feeder_code].pcc_bus_id
+        res = solve_feeder_with_ncrfg(net, feeder_code, row["qu_droop_mw"], "qu_droop", qu=qu)
+        q_max_pcc = 0.75 * qu_q_limit_mvar(row["qu_droop_mw"], row["qu_droop_mw"], qu.q_max_ratio)
+        row["qu_q_share_at_hc"] = round(float(-res.q_v_mvar[pcc] / max(q_max_pcc, 1e-9)), 3) + 0.0
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def compute_annual_reactive_loss_comparison(
     net: NetworkModel | None = None,
     df_profiles: pd.DataFrame | None = None,
@@ -178,6 +235,7 @@ def compute_annual_reactive_loss_comparison(
 
     q_abs = {"cos_phi_p": 0.0, "qu_droop": 0.0}
     hours_q = {"cos_phi_p": 0, "qu_droop": 0}
+    hours_over = {"uncontrolled": 0, "cos_phi_p": 0, "qu_droop": 0}
     extra_loss = {"cos_phi_p": 0.0, "qu_droop": 0.0}
     v_max = {"uncontrolled": 0.0, "cos_phi_p": 0.0, "qu_droop": 0.0}
     for h in gen_hours:
@@ -190,6 +248,7 @@ def compute_annual_reactive_loss_comparison(
         loss_unc = float(np.sum(res["uncontrolled"].branch_p_loss_mw[br_ids]))
         for rc, r in res.items():
             v_max[rc] = max(v_max[rc], float(r.v_mag_pu[fspec.pcc_bus_id]))
+            hours_over[rc] += int(float(np.max(r.v_mag_pu[list(fspec.bus_ids)])) > V_MAX_PU)
         q_plant = {
             "cos_phi_p": float(compute_cos_phi_p_q_mvar(p_inst_mw * cf_h, p_nom_mw=p_inst_mw)),
             "qu_droop": float(np.sum(res["qu_droop"].q_v_mvar[plant_buses])),
@@ -216,6 +275,9 @@ def compute_annual_reactive_loss_comparison(
         "v_pcc_max_uncontrolled_pu": round(v_max["uncontrolled"], 4),
         "v_pcc_max_cosphi_pu": round(v_max["cos_phi_p"], 4),
         "v_pcc_max_qu_pu": round(v_max["qu_droop"], 4),
+        "hours_over_limit_uncontrolled": hours_over["uncontrolled"],
+        "hours_over_limit_cosphi": hours_over["cos_phi_p"],
+        "hours_over_limit_qu": hours_over["qu_droop"],
     }
 
 
@@ -379,8 +441,12 @@ def compute_n1_transformer_study(
             v_max_pu[k] = max(v_max_pu[k], v_h)
 
     s_lim = net.substation.s_n1_mva
-    df_hm = pd.DataFrame({"month": df["month"].to_numpy(), "hour": df["hour"].to_numpy(), "s_mva": s_mva["pooling_bess"]})
-    hm_pivot = df_hm.pivot_table(index="month", columns="hour", values="s_mva", aggfunc=lambda x: np.percentile(x, 95))
+    df_hm = pd.DataFrame(
+        {"month": df["month"].to_numpy(), "hour": df["hour"].to_numpy(), "s_mva": s_mva["pooling_bess"]}
+    )
+    hm_pivot = df_hm.pivot_table(
+        index="month", columns="hour", values="s_mva", aggfunc=lambda x: np.percentile(x, 95)
+    )
     idx_dc = np.linspace(0, n_h - 1, 181, dtype=int)
 
     out: dict = {

@@ -31,4 +31,18 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.setuptools.package-data]
-grid_ncrfg = ["data/*.csv.gz"]
+grid_ncrfg = ["data/*.csv.gz", "readme_template.md"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/grid_ncrfg/pipeline.py" = ["E501"]   # the HTML/CSS/JS dashboard template
+
+[tool.ruff.lint.isort]
+known-first-party = ["grid_ncrfg"]

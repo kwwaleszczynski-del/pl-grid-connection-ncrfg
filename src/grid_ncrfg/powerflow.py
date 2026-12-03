@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable
+
 import numpy as np
 
-from .network import BASE_MVA, BASE_KV_MV, NetworkModel, build_Ybus
+from .network import BASE_KV_MV, BASE_MVA, NetworkModel, build_Ybus
 
 
 @dataclass(frozen=True)
@@ -296,7 +297,7 @@ def solve_two_bus_analytical(
 
 def verify_two_bus_analytical() -> dict[str, float]:
     """Verify the Ybus Newton-Raphson solver against the closed-form 2-bus analytical solution."""
-    from .network import BusSpec, BranchSpec, SubstationSpec
+    from .network import BranchSpec, BusSpec, SubstationSpec
 
     r_pu = 0.088
     x_pu = 0.0926

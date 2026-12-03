@@ -4,26 +4,29 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
+import matplotlib
 import numpy as np
 import pandas as pd
-import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from .network import LINE_TYPES, Z_BASE_MV_OHM, NetworkModel, build_polish_gpz_network
-from .powerflow import verify_two_bus_analytical
-from .ncrfg import CONTROL_REGIMES, solve_feeder_with_ncrfg
-from .profiles import PV_YEAR, generate_annual_polish_profiles, pv_dc_year
 from .hosting import (
     GPZ_EXISTING_GEN_MW,
-    compute_hosting_capacity_table,
     compute_annual_reactive_loss_comparison,
     compute_curtailment_tradeoff,
     compute_export_cap_by_pv_year,
+    compute_hosting_capacity_table,
+    compute_hosting_sensitivity,
     compute_n1_transformer_study,
     simulate_sunny_week_trace,
 )
-
+from .ncrfg import CONTROL_REGIMES, solve_feeder_with_ncrfg
+from .network import LINE_TYPES, Z_BASE_MV_OHM, NetworkModel, build_polish_gpz_network
+from .powerflow import verify_two_bus_analytical
+from .profiles import PV_YEAR, generate_annual_polish_profiles, pv_dc_year
+from .readme import render_readme
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HIGHLIGHT_CAP_PCT = 70
@@ -341,12 +344,13 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 <main>
 <h1>Grid connection studies and non-firm capacity on Polish MV/110 kV feeders</h1>
 <p>Steady-state and N-1 study of a synthetic Polish 110/15 kV substation (GPZ, two 25 MVA OLTC transformers) and
-radial 15 kV feeders built from catalogue AFL-6 and NA2XS(F)2Y data: how feeder impedance, NC RfG cos-phi(P) and
-Q(U) reactive control, active power export caps and a co-located battery change connectable capacity and annual
-energy. Every number on this page is read from the pipeline output. Code and method:
+radial 15 kV feeders built from catalogue AFL-6 and NA2XS(F)2Y data: how feeder impedance, cos-phi(P) and Q(U)
+reactive control (EN 50549-2 characteristics), active power export caps and a co-located battery change connectable
+capacity and annual energy. Every number on this page is read from the pipeline output. Code and method:
 <a href="https://github.com/kwwaleszczynski-del/pl-grid-connection-ncrfg">github.com/kwwaleszczynski-del/pl-grid-connection-ncrfg</a>.</p>
 
 <div class="tiles" id="kpi-tiles"></div>
+<p class="note" id="txt-tiles"></p>
 
 <h2>1. Feeder connection simulator</h2>
 <p>Select a 15 kV feeder, a reactive control regime and a candidate PV capacity. The left chart is the Newton-Raphson
@@ -384,6 +388,8 @@ ampacity, at minimum load and full plant output. The GPZ row is new generation a
 25 MVA transformer out and existing busbar PV at full output; there the binding limit is the transformer rating.</p>
 <div class="card"><div id="plot-hc" class="plot"></div></div>
 <div class="card scroll" style="margin-top: 12px;"><table id="tbl-hc"></table></div>
+<p id="txt-sens" style="margin-top: 14px;"></p>
+<div class="card scroll"><table id="tbl-sens"></table></div>
 
 <h2>3. Export cap energy trade-off and GPZ N-1 loading over a year</h2>
 <p id="txt-curt"></p>
@@ -397,10 +403,11 @@ ampacity, at minimum load and full plant output. The GPZ row is new generation a
 solution and nodal power conservation.</p>
 <div class="card scroll"><table id="tbl-ver"></table></div>
 
-<p class="note" style="margin-top: 28px;">Synthetic network, load and wind; PV from PVGIS. Not a real substation or a DSO assessment.
-Control modes follow NC RfG (Commission Regulation (EU) 2016/631) and EN 50549-2 families; the parameter values and
-the 1.05 pu limit are study assumptions to be verified against the current Polish requirements of general
-application and the DSO IRiESD. Code: MIT licence.</p>
+<p class="note" style="margin-top: 28px;">Synthetic network, load and wind (wind generated independently of PV);
+PV from PVGIS; hourly resolution. Not a real substation or a DSO assessment. cos-phi(P) and Q(U) are EN 50549-2
+characteristics; NC RfG (Commission Regulation (EU) 2016/631) sets which control modes type B and C plants must
+offer. The control parameters, the 1.05 pu limit and the 1.00 pu busbar set point are study assumptions to be
+verified against the current Polish requirements of general application and the DSO IRiESD. Code: MIT licence.</p>
 </main>
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
 <script src="data.js"></script>
@@ -437,7 +444,7 @@ function renderHeadlineTiles() {
     [`${fmt(H.f1_uncontrolled_mw, 2)} -> ${fmt(H.f1_qu_mw, 2)} MW`,
      `Feeder F1 (14.2 km overhead) hosting capacity, cos phi = 1 vs Q(U) (${H.f1_qu_gain_pct >= 0 ? "+" : ""}${fmt(H.f1_qu_gain_pct, 0)} %)`],
     [`-${fmt(H.q_reduction_pct, 0)} %`,
-     `Annual reactive energy absorbed on F1, Q(U) vs cos phi(P), ${fmt(H.reactive_study_p_mw, 2)} MW plant`],
+     `Annual reactive energy absorbed on F1, Q(U) vs cos phi(P), ${fmt(H.reactive_study_p_mw, 2)} MW plant (where control is needed)`],
     [`${fmt(H.curt_hl_pct, 2)} % of MWh`,
      `Annual PV energy curtailed by a ${H.highlight_cap_pct} % export cap (+${fmt(H.energy_gain_hl_pct, 1)} % MWh through the same export limit)`],
     [`${fmt(H.gpz_n1_uncontrolled_mw, 2)} MW`,
@@ -446,6 +453,12 @@ function renderHeadlineTiles() {
   document.getElementById("kpi-tiles").innerHTML = items.map(x =>
     `<div class="card tile"><div class="v">${x[0]}</div><div class="l">${x[1]}</div></div>`
   ).join("");
+  const base = D.hosting_sensitivity.find(r => r.case === "baseline");
+  const sat = D.hosting_sensitivity.find(r => r.case === "qu_sat_108");
+  document.getElementById("txt-tiles").textContent =
+    `The F1 gains use assumed control settings. Q(U) saturates at 1.05 pu, the voltage limit, so at its hosting ` +
+    `capacity it absorbs the same 0.33 Pn as cos phi(P) at rated output; with saturation at 1.08 pu the Q(U) gain ` +
+    `is ${fmt(sat.qu_droop_gain_pct, 1)} % instead of ${fmt(base.qu_droop_gain_pct, 1)} % (sensitivity in section 2).`;
 }
 
 function initControls() {
@@ -550,6 +563,14 @@ function renderStaticChartsAndTables() {
     D.hosting_table.map(r => `<tr><td>${r.feeder}</td><td>${REG[r.regime]}</td><td class='n'>${fmt(r.hosting_capacity_mw, 2)}</td><td class='n'>${fmt(r.v_pcc_pu, 4)}</td><td class='n'>${fmt(r.max_branch_loading_pct, 1)}</td><td class='n'>${fmt(r.q_net_mvar, 2)}</td><td class='n'>${fmt(r.feeder_loss_kw, 1)}</td><td>${r.binding_constraint}</td></tr>`).join("") +
     "</tbody>";
 
+  document.getElementById("txt-sens").textContent =
+    "Feeder F1 hosting capacity when one assumption changes (N-1 network, minimum load). Last column: reactive " +
+    "power of the Q(U) plant at its PCC bus at its hosting capacity, as a share of Qmax.";
+  document.getElementById("tbl-sens").innerHTML =
+    "<thead><tr><th>Assumption</th><th>Case</th><th class='n'>cos phi = 1 [MW]</th><th class='n'>cos phi(P) [MW]</th><th class='n'>Q(U) [MW]</th><th class='n'>Q(U) share of Qmax</th></tr></thead><tbody>" +
+    D.hosting_sensitivity.map(r => `<tr><td>${r.group}</td><td>${r.description}</td><td class='n'>${fmt(r.uncontrolled_mw, 2)}</td><td class='n'>${fmt(r.cos_phi_p_mw, 2)} (${r.cos_phi_p_gain_pct >= 0 ? "+" : ""}${fmt(r.cos_phi_p_gain_pct, 1)} %)</td><td class='n'>${fmt(r.qu_droop_mw, 2)} (${r.qu_droop_gain_pct >= 0 ? "+" : ""}${fmt(r.qu_droop_gain_pct, 1)} %)</td><td class='n'>${fmt(r.qu_q_share_at_hc, 2)}</td></tr>`).join("") +
+    "</tbody>";
+
   const N1 = D.n1_study;
   document.getElementById("txt-curt").textContent =
     `A ${H.highlight_cap_pct} % export cap lets ${fmt(1 / (H.highlight_cap_pct / 100), 2)} MW of PV share 1 MW of export limit (arithmetic); ` +
@@ -558,7 +579,10 @@ function renderStaticChartsAndTables() {
     `${fmt(H.energy_gain_hl_pct, 1)} % more MWh through the same limit than a firm plant. ` +
     `Right: hourly N-1 power flow of the GPZ for the firm, capped and pooled (PV + wind + battery) busbar scenarios; ` +
     `highest transformer loading ${fmt(N1.max_s_firm_pv_mva, 2)} / ${fmt(N1.max_s_capped_pv_mva, 2)} / ${fmt(N1.max_s_pooling_bess_mva, 2)} MVA ` +
-    `against ${fmt(N1.s_limit_mva, 0)} MVA.`;
+    `against ${fmt(N1.s_limit_mva, 0)} MVA. Hourly means understate curtailment against 15-minute data. The absence ` +
+    `of overloads follows from the synthetic load (at least ${fmt(H.min_load_at_pv_limit_mw, 2)} MW when PV is at its ` +
+    `inverter limit, against a ${fmt(H.min_load_total_mw, 2)} MW design minimum), and the small pooling losses from ` +
+    `synthetic wind generated independently of PV.`;
 
   const C = D.curtailment;
   Plotly.react("plot-curt", [
@@ -658,10 +682,19 @@ def run_full_pipeline(output_root: Path | None = None) -> dict:
     df_cap_years = compute_export_cap_by_pv_year(HIGHLIGHT_CAP_PCT)
     df_cap_years.to_csv(results_dir / "export_cap_by_pv_year.csv", index=False)
 
-    # Reactive study plant: the F1 unity-power-factor hosting capacity, feasible under all three regimes
-    loss_cmp = compute_annual_reactive_loss_comparison(
-        net_n0, df_profiles, feeder_code="F1", p_inst_mw=_hc_val("F1", "uncontrolled")
-    )
+    df_sens = compute_hosting_sensitivity("F1")
+    df_sens.to_csv(results_dir / "hosting_sensitivity.csv", index=False)
+
+    # Reactive study at two plant sizes on F1: the Q(U) hosting capacity, where unity power factor would breach the
+    # voltage limit (control needed), and the unity-power-factor hosting capacity (control not needed)
+    loss_cmp = {
+        "at_qu_hc": compute_annual_reactive_loss_comparison(
+            net_n0, df_profiles, feeder_code="F1", p_inst_mw=_hc_val("F1", "qu_droop")
+        ),
+        "at_unity_hc": compute_annual_reactive_loss_comparison(
+            net_n0, df_profiles, feeder_code="F1", p_inst_mw=_hc_val("F1", "uncontrolled")
+        ),
+    }
     n1_study = compute_n1_transformer_study(
         net_n1, df_profiles, p_firm_mw=_hc_val("GPZ_N1", "uncontrolled"), export_cap_share=HIGHLIGHT_CAP_PCT / 100.0
     )
@@ -691,9 +724,11 @@ def run_full_pipeline(output_root: Path | None = None) -> dict:
         "f1_cosphi_gain_pct": round(100.0 * (_hc_val("F1", "cos_phi_p") / _hc_val("F1", "uncontrolled") - 1.0), 1),
         "f3_cosphi_change_pct": round(100.0 * (_hc_val("F3", "cos_phi_p") / _hc_val("F3", "uncontrolled") - 1.0), 1),
         "f3_qu_change_pct": round(100.0 * (_hc_val("F3", "qu_droop") / _hc_val("F3", "uncontrolled") - 1.0), 1),
-        "reactive_study_p_mw": loss_cmp["p_inst_mw"],
-        "q_reduction_pct": loss_cmp["q_reduction_pct"],
-        "extra_loss_reduction_pct": loss_cmp["extra_loss_reduction_pct"],
+        "reactive_study_p_mw": loss_cmp["at_qu_hc"]["p_inst_mw"],
+        "q_reduction_pct": loss_cmp["at_qu_hc"]["q_reduction_pct"],
+        "extra_loss_reduction_pct": loss_cmp["at_qu_hc"]["extra_loss_reduction_pct"],
+        "q_reduction_unity_hc_pct": loss_cmp["at_unity_hc"]["q_reduction_pct"],
+        "extra_loss_reduction_unity_hc_pct": loss_cmp["at_unity_hc"]["extra_loss_reduction_pct"],
         "highlight_cap_pct": HIGHLIGHT_CAP_PCT,
         "curt_hl_pct": float(row_hl["curtailed_energy_pct"]),
         "curt_hl_hours": int(row_hl["curtailed_hours_per_yr"]),
@@ -711,6 +746,15 @@ def run_full_pipeline(output_root: Path | None = None) -> dict:
         "pv_peak_pu": round(float(df_profiles["pv_cf"].max()), 3),
         "wind_flh": round(float(df_profiles["wind_cf"].sum()), 1),
         "gpz_existing_gen_mw": GPZ_EXISTING_GEN_MW,
+        # Properties of the synthetic wind and load profiles behind the cable-pooling and N-1 results
+        "pv_wind_corr": round(float(np.corrcoef(df_profiles["pv_cf"], df_profiles["wind_cf"])[0, 1]), 3),
+        "hours_pv_and_wind_above_80pct": int(((df_profiles["pv_cf"] > 0.8) & (df_profiles["wind_cf"] > 0.8)).sum()),
+        "hours_pv_at_limit": int((df_profiles["pv_cf"] >= 0.999).sum()),
+        "min_load_total_mw": round(sum(b.p_load_min_mw for b in net_n1.buses), 2),
+        "min_load_at_pv_limit_mw": round(
+            float(df_profiles.loc[df_profiles["pv_cf"] >= 0.999, "load_scale"].min())
+            * sum(b.p_load_peak_mw for b in net_n1.buses), 2
+        ),
     }
 
     summary_payload = {
@@ -719,6 +763,7 @@ def run_full_pipeline(output_root: Path | None = None) -> dict:
         "hosting_table": df_hc.to_dict(orient="records"),
         "curtailment": df_curt.to_dict(orient="records"),
         "export_cap_by_pv_year": df_cap_years.to_dict(orient="records"),
+        "hosting_sensitivity": df_sens.to_dict(orient="records"),
         "reactive_loss_comparison": loss_cmp,
         "n1_study": n1_study,
         "week_trace": week_trace,
@@ -730,4 +775,6 @@ def run_full_pipeline(output_root: Path | None = None) -> dict:
 
     generate_plots(df_hc, spatial_profiles, spatial_ref_mw, week_trace, df_curt, n1_study, img_dir)
     generate_dashboard_html(summary_payload, docs_dir)
+    # The README is rendered from the same summary, so its numbers are the pipeline output
+    (root / "README.md").write_text(render_readme(summary_payload), encoding="utf-8", newline="\n")
     return summary_payload

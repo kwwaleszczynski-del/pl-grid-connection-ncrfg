@@ -1,21 +1,23 @@
-"""NC RfG reactive power control modes at the 15 kV PCC: unity power factor, cos-phi(P) and Q(U) droop.
+"""Reactive power control of the plant at the 15 kV PCC: unity power factor, cos-phi(P) and Q(U) droop.
 
-The three modes belong to the families listed in Commission Regulation (EU) 2016/631 (NC RfG) Art. 21(3)(d)
-and EN 50549-2 (reactive power setpoint, power factor, cos-phi(P), Q(U)). The parameter values used here
-(Qmax = 0.33 Pn, i.e. cos phi = 0.95 at rated power; Q(U) deadband 0.98-1.02 pu, saturation at 0.95/1.05 pu;
-cos-phi(P) knee at 50 % Pn) are illustrative study assumptions. The actual settings are set by the Polish
-requirements of general application under NC RfG and by the DSO (IRiESD and the connection conditions);
-they change over time and must be verified for any real project.
+cos-phi(P) and Q(U) are the characteristics defined in EN 50549-2 (generating plants connected to MV
+distribution networks). Commission Regulation (EU) 2016/631 (NC RfG) leaves reactive power capability of type B
+power park modules to the system operator (Art. 20(2)(a)) and requires voltage, reactive power and power factor
+control modes from type C (Art. 21(3)(d)); it does not define the cos-phi(P) characteristic. The parameter values
+used here (Qmax = 0.33 Pn, i.e. cos phi = 0.95 at rated power; Q(U) deadband 0.98-1.02 pu, saturation at
+0.95/1.05 pu; cos-phi(P) knee at 50 % Pn) are study assumptions without a source in the Polish requirements of
+general application or a DSO grid code (IRiESD); the actual settings come from those documents and the connection
+conditions, change over time and must be verified for any real project.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 import numpy as np
 
 from .network import NetworkModel
 from .powerflow import PowerFlowResult, QOfV, solve_ac_powerflow
-
 
 QU_Q_MAX_RATIO: float = 0.33          # Qmax / Pn of the Q(U) characteristic (cos phi = 0.95 equivalent)
 QU_U_SAT_LOW: float = 0.95
@@ -23,6 +25,20 @@ QU_U_DB_LOW: float = 0.98
 QU_U_DB_HIGH: float = 1.02
 QU_U_SAT_HIGH: float = 1.05
 QU_MIN_P_SHARE: float = 0.10          # below 10 % Pn the Q(U) capability is reduced proportionally
+
+
+@dataclass(frozen=True)
+class QUSettings:
+    """Parameters of the Q(U) characteristic (voltages in pu, Qmax as a share of Pn)."""
+
+    q_max_ratio: float = QU_Q_MAX_RATIO
+    u_sat_low: float = QU_U_SAT_LOW
+    u_db_low: float = QU_U_DB_LOW
+    u_db_high: float = QU_U_DB_HIGH
+    u_sat_high: float = QU_U_SAT_HIGH
+
+
+DEFAULT_QU = QUSettings()
 
 
 @dataclass(frozen=True)
@@ -143,10 +159,10 @@ def compute_qu_droop_q_mvar(
     return float(q) if np.ndim(v_pcc_pu) == 0 else q
 
 
-def make_qu_law(q_lim_mvar: np.ndarray) -> QOfV:
+def make_qu_law(q_lim_mvar: np.ndarray, qu: QUSettings = DEFAULT_QU) -> QOfV:
     """Q(U) law for solve_ac_powerflow(q_of_v=...) with a per-bus saturation reactive power [Mvar]."""
     q_lim = np.asarray(q_lim_mvar, dtype=float)
-    return lambda v: qu_droop_q_and_slope(v, q_lim)
+    return lambda v: qu_droop_q_and_slope(v, q_lim, qu.u_sat_low, qu.u_db_low, qu.u_db_high, qu.u_sat_high)
 
 
 def solve_feeder_with_ncrfg(
@@ -156,6 +172,7 @@ def solve_feeder_with_ncrfg(
     regime_code: str = "qu_droop",
     cf_avail: float = 1.0,
     load_scale: float | None = None,
+    qu: QUSettings = DEFAULT_QU,
 ) -> PowerFlowResult:
     """Solve the AC power flow with a candidate plant on a feeder under one reactive control regime.
 
@@ -191,7 +208,7 @@ def solve_feeder_with_ncrfg(
         q_gen[adj_bus] = w_adj * q_tot
 
     if reg.uses_qu_droop and p_inst_mw > 1e-6:
-        q_lim_total = qu_q_limit_mvar(p_inst_mw, p_export_mw)
+        q_lim_total = qu_q_limit_mvar(p_inst_mw, p_export_mw, qu.q_max_ratio)
         if adj_bus != pcc_bus:
             qv_buses, q_lims = np.array([pcc_bus, adj_bus]), np.array([w_pcc, w_adj]) * q_lim_total
         else:
@@ -203,7 +220,7 @@ def solve_feeder_with_ncrfg(
             p_load_mw=p_load,
             q_load_mvar=q_load,
             q_of_v_buses=qv_buses,
-            q_of_v=make_qu_law(q_lims),
+            q_of_v=make_qu_law(q_lims, qu),
         )
 
     return solve_ac_powerflow(

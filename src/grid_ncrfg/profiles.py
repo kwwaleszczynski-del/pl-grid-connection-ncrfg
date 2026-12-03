@@ -21,7 +21,6 @@ import numpy as np
 import pandas as pd
 from scipy.special import ndtr
 
-
 PVGIS_FILE = Path(__file__).parent / "data" / "pvgis_sarah3_52.1N_19.4E_40deg.csv.gz"
 PV_YEAR: int = 2023
 PV_DC_AC_RATIO: float = 1.2

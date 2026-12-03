@@ -16,9 +16,11 @@
     "f1_cosphi_gain_pct": 39.6,
     "f3_cosphi_change_pct": -5.6,
     "f3_qu_change_pct": -0.7,
-    "reactive_study_p_mw": 2.3,
-    "q_reduction_pct": 71.0,
-    "extra_loss_reduction_pct": 80.5,
+    "reactive_study_p_mw": 3.11,
+    "q_reduction_pct": 24.3,
+    "extra_loss_reduction_pct": 33.1,
+    "q_reduction_unity_hc_pct": 71.0,
+    "extra_loss_reduction_unity_hc_pct": 80.5,
     "highlight_cap_pct": 70,
     "curt_hl_pct": 6.53,
     "curt_hl_hours": 632,
@@ -35,7 +37,12 @@
     "pv_flh": 1251.3,
     "pv_peak_pu": 1.0,
     "wind_flh": 2500.0,
-    "gpz_existing_gen_mw": 8.0
+    "gpz_existing_gen_mw": 8.0,
+    "pv_wind_corr": -0.061,
+    "hours_pv_and_wind_above_80pct": 29,
+    "hours_pv_at_limit": 19,
+    "min_load_total_mw": 4.75,
+    "min_load_at_pv_limit_mw": 6.88
   },
   "network": {
     "line_types": [
@@ -141,7 +148,7 @@
       "max_branch_loading_pct": 36.6,
       "q_net_mvar": 0.0,
       "feeder_loss_kw": 97.5,
-      "binding_constraint": "PCC voltage (+5.0 %)"
+      "binding_constraint": "PCC voltage (1.05 pu)"
     },
     {
       "feeder": "F1",
@@ -151,7 +158,7 @@
       "max_branch_loading_pct": 55.6,
       "q_net_mvar": -1.06,
       "feeder_loss_kw": 233.7,
-      "binding_constraint": "PCC voltage (+5.0 %)"
+      "binding_constraint": "PCC voltage (1.05 pu)"
     },
     {
       "feeder": "F1",
@@ -161,7 +168,7 @@
       "max_branch_loading_pct": 53.2,
       "q_net_mvar": -0.93,
       "feeder_loss_kw": 214.2,
-      "binding_constraint": "PCC voltage (+5.0 %)"
+      "binding_constraint": "PCC voltage (1.05 pu)"
     },
     {
       "feeder": "F2",
@@ -171,7 +178,7 @@
       "max_branch_loading_pct": 61.2,
       "q_net_mvar": 0.0,
       "feeder_loss_kw": 197.0,
-      "binding_constraint": "PCC voltage (+5.0 %)"
+      "binding_constraint": "PCC voltage (1.05 pu)"
     },
     {
       "feeder": "F2",
@@ -181,7 +188,7 @@
       "max_branch_loading_pct": 90.1,
       "q_net_mvar": -2.08,
       "feeder_loss_kw": 442.2,
-      "binding_constraint": "PCC voltage (+5.0 %)"
+      "binding_constraint": "PCC voltage (1.05 pu)"
     },
     {
       "feeder": "F2",
@@ -191,7 +198,7 @@
       "max_branch_loading_pct": 87.4,
       "q_net_mvar": -1.88,
       "feeder_loss_kw": 416.1,
-      "binding_constraint": "PCC voltage (+5.0 %)"
+      "binding_constraint": "PCC voltage (1.05 pu)"
     },
     {
       "feeder": "F3",
@@ -569,21 +576,200 @@
       "energy_gain_vs_firm_pct": 33.5
     }
   ],
+  "hosting_sensitivity": [
+    {
+      "case": "baseline",
+      "group": "Baseline",
+      "description": "busbar 1.00 pu, limit 1.05 pu, R at 20 \u00b0C, Q(U) 0.98-1.02 / 0.95-1.05 pu, Qmax 0.33 Pn",
+      "v_busbar_pu": 1.0,
+      "v_max_pu": 1.05,
+      "conductor_temp_c": 20.0,
+      "qu_q_max_ratio": 0.33,
+      "qu_u_db_high": 1.02,
+      "qu_u_sat_high": 1.05,
+      "uncontrolled_mw": 2.3,
+      "cos_phi_p_mw": 3.21,
+      "qu_droop_mw": 3.11,
+      "cos_phi_p_gain_pct": 39.6,
+      "qu_droop_gain_pct": 35.2,
+      "qu_q_share_at_hc": 1.0
+    },
+    {
+      "case": "qu_sat_108",
+      "group": "Q(U) curve",
+      "description": "Q(U) saturation at 1.08 pu (instead of 1.05 pu)",
+      "v_busbar_pu": 1.0,
+      "v_max_pu": 1.05,
+      "conductor_temp_c": 20.0,
+      "qu_q_max_ratio": 0.33,
+      "qu_u_db_high": 1.02,
+      "qu_u_sat_high": 1.08,
+      "uncontrolled_mw": 2.3,
+      "cos_phi_p_mw": 3.21,
+      "qu_droop_mw": 2.64,
+      "cos_phi_p_gain_pct": 39.6,
+      "qu_droop_gain_pct": 14.8,
+      "qu_q_share_at_hc": 0.5
+    },
+    {
+      "case": "qu_db_095_105",
+      "group": "Q(U) curve",
+      "description": "Q(U) deadband 0.95-1.05 pu, saturation 0.92 / 1.08 pu",
+      "v_busbar_pu": 1.0,
+      "v_max_pu": 1.05,
+      "conductor_temp_c": 20.0,
+      "qu_q_max_ratio": 0.33,
+      "qu_u_db_high": 1.05,
+      "qu_u_sat_high": 1.08,
+      "uncontrolled_mw": 2.3,
+      "cos_phi_p_mw": 3.21,
+      "qu_droop_mw": 2.3,
+      "cos_phi_p_gain_pct": 39.6,
+      "qu_droop_gain_pct": 0.0,
+      "qu_q_share_at_hc": 0.0
+    },
+    {
+      "case": "qu_qmax_048",
+      "group": "Q(U) curve",
+      "description": "Q(U) Qmax 0.48 Pn (cos phi = 0.90 at Pn)",
+      "v_busbar_pu": 1.0,
+      "v_max_pu": 1.05,
+      "conductor_temp_c": 20.0,
+      "qu_q_max_ratio": 0.484,
+      "qu_u_db_high": 1.02,
+      "qu_u_sat_high": 1.05,
+      "uncontrolled_mw": 2.3,
+      "cos_phi_p_mw": 3.21,
+      "qu_droop_mw": 3.77,
+      "cos_phi_p_gain_pct": 39.6,
+      "qu_droop_gain_pct": 63.9,
+      "qu_q_share_at_hc": 0.999
+    },
+    {
+      "case": "vmax_104",
+      "group": "Voltage limit",
+      "description": "voltage limit 1.04 pu",
+      "v_busbar_pu": 1.0,
+      "v_max_pu": 1.04,
+      "conductor_temp_c": 20.0,
+      "qu_q_max_ratio": 0.33,
+      "qu_u_db_high": 1.02,
+      "qu_u_sat_high": 1.05,
+      "uncontrolled_mw": 1.88,
+      "cos_phi_p_mw": 2.61,
+      "qu_droop_mw": 2.26,
+      "cos_phi_p_gain_pct": 38.8,
+      "qu_droop_gain_pct": 20.2,
+      "qu_q_share_at_hc": 0.666
+    },
+    {
+      "case": "vmax_103",
+      "group": "Voltage limit",
+      "description": "voltage limit 1.03 pu",
+      "v_busbar_pu": 1.0,
+      "v_max_pu": 1.03,
+      "conductor_temp_c": 20.0,
+      "qu_q_max_ratio": 0.33,
+      "qu_u_db_high": 1.02,
+      "qu_u_sat_high": 1.05,
+      "uncontrolled_mw": 1.48,
+      "cos_phi_p_mw": 2.03,
+      "qu_droop_mw": 1.6,
+      "cos_phi_p_gain_pct": 37.2,
+      "qu_droop_gain_pct": 8.1,
+      "qu_q_share_at_hc": 0.329
+    },
+    {
+      "case": "busbar_102",
+      "group": "Busbar set point",
+      "description": "GPZ busbar held at 1.02 pu",
+      "v_busbar_pu": 1.02,
+      "v_max_pu": 1.05,
+      "conductor_temp_c": 20.0,
+      "qu_q_max_ratio": 0.33,
+      "qu_u_db_high": 1.02,
+      "qu_u_sat_high": 1.05,
+      "uncontrolled_mw": 1.5,
+      "cos_phi_p_mw": 2.06,
+      "qu_droop_mw": 2.02,
+      "cos_phi_p_gain_pct": 37.3,
+      "qu_droop_gain_pct": 34.7,
+      "qu_q_share_at_hc": 0.997
+    },
+    {
+      "case": "busbar_103",
+      "group": "Busbar set point",
+      "description": "GPZ busbar held at 1.03 pu",
+      "v_busbar_pu": 1.03,
+      "v_max_pu": 1.05,
+      "conductor_temp_c": 20.0,
+      "qu_q_max_ratio": 0.33,
+      "qu_u_db_high": 1.02,
+      "qu_u_sat_high": 1.05,
+      "uncontrolled_mw": 1.11,
+      "cos_phi_p_mw": 1.5,
+      "qu_droop_mw": 1.49,
+      "cos_phi_p_gain_pct": 35.1,
+      "qu_droop_gain_pct": 34.2,
+      "qu_q_share_at_hc": 0.999
+    },
+    {
+      "case": "r_50c",
+      "group": "Conductor temperature",
+      "description": "line resistance at 50 \u00b0C (instead of 20 \u00b0C)",
+      "v_busbar_pu": 1.0,
+      "v_max_pu": 1.05,
+      "conductor_temp_c": 50.0,
+      "qu_q_max_ratio": 0.33,
+      "qu_u_db_high": 1.02,
+      "qu_u_sat_high": 1.05,
+      "uncontrolled_mw": 2.07,
+      "cos_phi_p_mw": 2.76,
+      "qu_droop_mw": 2.69,
+      "cos_phi_p_gain_pct": 33.3,
+      "qu_droop_gain_pct": 30.0,
+      "qu_q_share_at_hc": 0.997
+    }
+  ],
   "reactive_loss_comparison": {
-    "p_inst_mw": 2.3,
-    "generating_hours": 4082,
-    "energy_mwh": 2878.1,
-    "q_hours_cosphi": 1103,
-    "q_hours_qu": 785,
-    "q_absorbed_cosphi_mvarh": 408.4,
-    "q_absorbed_qu_mvarh": 118.4,
-    "extra_loss_cosphi_mwh": 9.222,
-    "extra_loss_qu_mwh": 1.798,
-    "q_reduction_pct": 71.0,
-    "extra_loss_reduction_pct": 80.5,
-    "v_pcc_max_uncontrolled_pu": 1.044,
-    "v_pcc_max_cosphi_pu": 1.0298,
-    "v_pcc_max_qu_pu": 1.0365
+    "at_qu_hc": {
+      "p_inst_mw": 3.11,
+      "generating_hours": 4082,
+      "energy_mwh": 3891.6,
+      "q_hours_cosphi": 1103,
+      "q_hours_qu": 1153,
+      "q_absorbed_cosphi_mvarh": 552.2,
+      "q_absorbed_qu_mvarh": 418.1,
+      "extra_loss_cosphi_mwh": 15.519,
+      "extra_loss_qu_mwh": 10.38,
+      "q_reduction_pct": 24.3,
+      "extra_loss_reduction_pct": 33.1,
+      "v_pcc_max_uncontrolled_pu": 1.0631,
+      "v_pcc_max_cosphi_pu": 1.0432,
+      "v_pcc_max_qu_pu": 1.0465,
+      "hours_over_limit_uncontrolled": 264,
+      "hours_over_limit_cosphi": 0,
+      "hours_over_limit_qu": 0
+    },
+    "at_unity_hc": {
+      "p_inst_mw": 2.3,
+      "generating_hours": 4082,
+      "energy_mwh": 2878.1,
+      "q_hours_cosphi": 1103,
+      "q_hours_qu": 785,
+      "q_absorbed_cosphi_mvarh": 408.4,
+      "q_absorbed_qu_mvarh": 118.4,
+      "extra_loss_cosphi_mwh": 9.222,
+      "extra_loss_qu_mwh": 1.798,
+      "q_reduction_pct": 71.0,
+      "extra_loss_reduction_pct": 80.5,
+      "v_pcc_max_uncontrolled_pu": 1.044,
+      "v_pcc_max_cosphi_pu": 1.0298,
+      "v_pcc_max_qu_pu": 1.0365,
+      "hours_over_limit_uncontrolled": 0,
+      "hours_over_limit_cosphi": 0,
+      "hours_over_limit_qu": 0
+    }
   },
   "n1_study": {
     "p_firm_mw": 21.54,
